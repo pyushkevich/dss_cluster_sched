@@ -4,7 +4,7 @@ import json
 import os
 import tempfile
 from dataclasses import asdict, dataclass
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 PENDING = 'pending'
 RUNNING = 'running'
@@ -20,6 +20,7 @@ class JobRecord:
     submit_time: float
     spec_path: str
     state: str = PENDING
+    stage: Optional[str] = None   # stage of the ticket the job was submitted for
 
     @property
     def key(self) -> Tuple[str, int]:
@@ -58,5 +59,7 @@ class JobState:
     def all(self) -> List[JobRecord]:
         return list(self.records.values())
 
-    def for_ticket(self, server: str, ticket: int) -> List[JobRecord]:
-        return [r for r in self.records.values() if r.key == (server, ticket)]
+    def for_ticket(self, server: str, ticket: int, stage=...) -> List[JobRecord]:
+        """Jobs for a ticket; if stage is given, only those for that stage."""
+        return [r for r in self.records.values() if r.key == (server, ticket)
+                and (stage is ... or r.stage == stage)]
