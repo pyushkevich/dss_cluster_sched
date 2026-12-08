@@ -21,6 +21,12 @@ log = logging.getLogger(__name__)
 FINAL_TICKET_STATES = ('success', 'failed', 'timeout', 'deleted')
 
 
+def service_entry(githash: str, stage: Optional[str] = None) -> str:
+    """An entry of the 'services' list sent to the DSS server: the githash, or
+    'githash:stage' to match only tickets in that stage."""
+    return githash if stage is None else '%s:%s' % (githash, stage)
+
+
 class DSSConnection:
 
     def __init__(self, server: Server, client_factory=DSSClient):
@@ -29,6 +35,8 @@ class DSSConnection:
         self.logged_in = False
         self._services_cache = None
         self._services_time = 0.0
+        self._stages_cache: Dict[str, List[str]] = {}
+        self._warned = set()
 
     def login(self):
         """Use the saved session; if there is none (or it is no longer valid),
@@ -85,41 +93,61 @@ class DSSConnection:
             self._services_time = time.time()
         return self._services_cache
 
+    def service_stages(self, githash: str) -> List[str]:
+        """Stage names declared in the service.json of a service (empty for a
+        single-stage service). A githash never changes, so this is cached for good."""
+        if githash not in self._stages_cache:
+            r = self._call(self.client.get_, 'api/services/%s/detail' % githash)
+            self._stages_cache[githash] = [s.get('name') for s in (r.json().get('stages') or [])]
+        return self._stages_cache[githash]
+
     def resolve(self, services: List[Service], max_age: float) -> Dict[str, str]:
-        """Map githash -> service key for the configured services available on
-        this server. A service given by name matches all its current versions."""
+        """Map service entries to service keys, for the configured services
+        available on this server. An entry is a githash, or 'githash:stage' for a
+        service limited to one stage; it is what the DSS server expects in the
+        'services' list. A service given by name matches all its current versions."""
         out = {}
         avail = self.provider_services(max_age)
         for svc in services:
             for row in avail:
                 if (svc.githash and row['hash'] == svc.githash) or \
                    (svc.name and row['service'] == svc.name):
-                    if row['hash'] in out and out[row['hash']] != svc.key:
-                        log.warning('%s: service %s (%s) matched by both %s and %s; using %s',
-                                    self.server.key, row['service'], row['hash'],
-                                    out[row['hash']], svc.key, out[row['hash']])
+                    if svc.stage is not None and svc.stage not in self.service_stages(row['hash']):
+                        msg = ('%s: service %s (%s) has no stage %r; ignoring it for %s'
+                               % (self.server.key, row['service'], row['hash'], svc.stage, svc.key))
+                        if msg not in self._warned:
+                            self._warned.add(msg)
+                            log.warning(msg)
                         continue
-                    out[row['hash']] = svc.key
+                    e = service_entry(row['hash'], svc.stage)
+                    if e in out and out[e] != svc.key:
+                        log.warning('%s: service %s (%s) matched by both %s and %s; using %s',
+                                    self.server.key, row['service'], e, out[e], svc.key, out[e])
+                        continue
+                    out[e] = svc.key
         return out
 
-    def available(self, githashes: List[str]) -> List[Dict]:
-        """Services among githashes with ready tickets, in claim priority order."""
-        if not githashes:
+    def available(self, entries: List[str]) -> List[Dict]:
+        """Ready tickets among the service entries (see resolve), one row per
+        service and stage, in claim priority order. Each row has service (githash),
+        service_name, ready_tickets and stage (None for single-stage services)."""
+        if not entries:
             return []
-        df = self._call(self.client.dssp_available_services, githashes)
+        df = self._call(self.client.dssp_available_services, entries)
         return [] if df is None else df.to_dict('records')
 
     # -- tickets ------------------------------------------------------------
 
-    def claim(self, githashes: List[str], provider_code: str,
-              timeout: int) -> Optional[Tuple[int, str]]:
-        """Temporarily claim the next ready ticket for these service hashes.
-        Returns (ticket id, service githash of the ticket), or None."""
-        df = self._call(self.client.dssp_claim_ticket, githashes, self.server.provider,
+    def claim(self, entries: List[str], provider_code: str,
+              timeout: int) -> Optional[Tuple[int, str, Optional[str]]]:
+        """Temporarily claim the next ready ticket for these service entries (see
+        resolve). Returns (ticket id, service githash, stage of the ticket), or
+        None. The stage is None for a single-stage service."""
+        df = self._call(self.client.dssp_claim_ticket, entries, self.server.provider,
                         provider_code, claim_timeout=timeout)
         if df is None or len(df) == 0:
             return None
-        return int(df['ticket'].iloc[0]), str(df['service'].iloc[0])
+        return int(df['ticket'].iloc[0]), str(df['service'].iloc[0]), df['stage'].iloc[0]
 
     def renew(self, ticket: int, provider_code: str, timeout: Optional[int] = None) -> bool:
         return self._call(self.client.dssp_renew_claim, ticket, self.server.provider,

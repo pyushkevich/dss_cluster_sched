@@ -101,13 +101,15 @@ class DSSTestServer:
         self.post(admin, '/api/admin/providers', name=name)
         self.post(admin, '/api/admin/providers/%s/users' % name, email=user_email, admin='1')
 
-    def make_service_repo(self, name, version='1.0.0'):
+    def make_service_repo(self, name, version='1.0.0', extra=None):
+        """A git repo with a service.json; extra holds more service.json fields,
+        e.g. {'stages': [...]}."""
         repo = os.path.join(self.workdir, 'services', '%s-%s' % (name, version))
         os.makedirs(repo, exist_ok=True)
         with open(os.path.join(repo, 'service.json'), 'w') as f:
             json.dump({'name': name, 'version': version, 'shortdesc': 'Test service %s' % name,
                        'longdesc': 'A dummy service for testing dss_cluster_sched',
-                       'url': 'https://example.org/%s' % name}, f)
+                       'url': 'https://example.org/%s' % name, **(extra or {})}, f)
         git = ['git', '-C', repo]
         if not os.path.exists(os.path.join(repo, '.git')):
             subprocess.run(['git', 'init', '-q', '-b', 'main', repo], check=True)
@@ -117,8 +119,8 @@ class DSSTestServer:
         subprocess.run(git + ['commit', '-q', '--allow-empty', '-m', 'service'], check=True)
         return repo
 
-    def add_service(self, admin, provider, name, version='1.0.0') -> str:
-        repo = self.make_service_repo(name, version)
+    def add_service(self, admin, provider, name, version='1.0.0', extra=None) -> str:
+        repo = self.make_service_repo(name, version, extra)
         return self.post(admin, '/api/admin/providers/%s/services' % provider, repo=repo, ref='main')
 
     def create_ticket(self, consumer, githash) -> int:

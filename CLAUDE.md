@@ -29,6 +29,7 @@ docker compose up --build                     # scheduler on the container's clu
   2. jobwrap calls `dssp_renew_claim` with the same provider and code. This succeeds for our live temporary claim or for a `ready` ticket, and fails on any permanent claim.
   3. If the scheduler re-claims a ticket that already has a queued job of ours, it does not submit again (`DUPLICATE`).
   4. After a claim or submission failure, the scheduler stops claiming for that service until the next cycle, so a broken backend can't claim every ticket.
+- **Stages:** a service's optional `stage` makes it poll and claim with `githash:stage` (`dss.service_entry`); `DSSConnection.resolve` maps these entries (not bare githashes) to service keys and drops stages the service.json doesn't declare (`service_stages`, cached for good). Rows of `available` map to the stage-specific entry first, then the bare one. `JobRecord.stage` keeps duplicate detection per stage, because a job for the previous stage may still be running when the ticket is claimed for the next. Requires itksnap-dss ≥ 0.4.0 for the `stage` column.
 - **psij quirks (0.9.11):**
   - `JobSpec.name` is ignored, so the job name goes in custom attributes as `slurm.job-name` or `lsf.J`.
   - The local executor can't re-attach after a restart; records are dropped.

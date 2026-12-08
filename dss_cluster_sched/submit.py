@@ -3,7 +3,7 @@ file read by jobwrap on the compute node, and the psij JobSpec."""
 import json
 import os
 import time
-from typing import Dict
+from typing import Dict, Optional
 
 from .config import (Config, JobType, Server, Service, _job_templates, current_user,
                      job_variables, parse_duration, parse_memory, render)
@@ -14,13 +14,14 @@ JOB_NAME_ATTRIBUTE = {'slurm': 'slurm.job-name', 'lsf': 'lsf.J'}
 
 
 def builtin_variables(cfg: Config, server: Server, service: Service, githash: str,
-                      ticket: int) -> Dict[str, object]:
+                      ticket: int, stage: Optional[str] = None) -> Dict[str, object]:
     return {
         'server_url': server.url, 'server_key': server.key, 'ticket': ticket,
         'service_key': service.key, 'service_name': service.name or '',
         'service_githash': githash, 'job_key': service.job,
         'provider': server.provider, 'provider_code': cfg.instance,
         'session_file': server.session_file, 'instance': cfg.instance, 'user': current_user(),
+        'stage': stage or '',
     }
 
 
@@ -28,10 +29,13 @@ def job_name(cfg: Config, server: Server, ticket: int) -> str:
     return 'dss.%s.%s.%d' % (cfg.instance, server.key, ticket)
 
 
-def render_job(cfg: Config, server: Server, service: Service, githash: str, ticket: int) -> Dict:
-    """Everything jobwrap needs to run the job, with templates filled in."""
+def render_job(cfg: Config, server: Server, service: Service, githash: str, ticket: int,
+               stage: Optional[str] = None) -> Dict:
+    """Everything jobwrap needs to run the job, with templates filled in. stage is
+    the ticket's stage when it was claimed (None for a single-stage service)."""
     job: JobType = cfg.jobs[service.job]
-    variables = job_variables(job, service, builtin_variables(cfg, server, service, githash, ticket))
+    variables = job_variables(job, service,
+                              builtin_variables(cfg, server, service, githash, ticket, stage))
     resolved = {k: render(str(v), variables) for k, v in variables.items()}
     rendered = {what: render(t, variables) for what, t in _job_templates(job)}
     env = job.environment
@@ -41,6 +45,7 @@ def render_job(cfg: Config, server: Server, service: Service, githash: str, tick
         'provider': server.provider,
         'provider_code': cfg.instance,
         'ticket': ticket,
+        'stage': stage,
         'command': rendered['command'],
         'setup': render(env['setup'], variables) if env['setup'] else '',
         'modules': [render(m, variables) for m in env['modules']],

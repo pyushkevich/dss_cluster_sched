@@ -13,12 +13,13 @@ import yaml
 
 KEY_RE = re.compile(r'^[A-Za-z0-9_-]+$')
 GITHASH_RE = re.compile(r'^[0-9a-f]{40}$')
+STAGE_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_-]*$')   # as in itksnap-dss-server
 
 # Template variables supplied by the scheduler for every job
 BUILTIN_VARS = (
     'server_url', 'server_key', 'ticket', 'service_key', 'service_name',
     'service_githash', 'job_key', 'provider', 'provider_code', 'session_file',
-    'instance', 'user',
+    'instance', 'user', 'stage',
 )
 
 SCHEDULER_KEYS = {
@@ -65,6 +66,7 @@ class Service:
     job: str
     name: Optional[str] = None
     githash: Optional[str] = None
+    stage: Optional[str] = None     # only tickets in this stage of a multi-stage service
     servers: List[str] = field(default_factory=list)
     params: Dict[str, str] = field(default_factory=dict)
     limits: Limits = field(default_factory=Limits)
@@ -293,11 +295,13 @@ def parse_config(raw, base_dir='.') -> Config:
     for k, s in _dict('services', raw.get('services')).items():
         where = 'services.%s' % _key('services', k)
         s = _dict(where, s)
-        _check_keys(where, s, {'name', 'githash', 'job', 'servers', 'params', 'limits'})
+        _check_keys(where, s, {'name', 'githash', 'stage', 'job', 'servers', 'params', 'limits'})
         if bool(s.get('name')) == bool(s.get('githash')):
             raise ConfigError("%s: exactly one of 'name' or 'githash' is required" % where)
         if s.get('githash') and not GITHASH_RE.match(str(s['githash'])):
             raise ConfigError("%s.githash must be a 40-character hex git hash" % where)
+        if s.get('stage') is not None and not STAGE_RE.match(str(s['stage'])):
+            raise ConfigError("%s.stage %r is not a valid stage name" % (where, s['stage']))
         if s.get('job') not in jobs:
             raise ConfigError("%s.job %r is not one of the configured jobs (%s)"
                               % (where, s.get('job'), ', '.join(jobs)))
@@ -308,6 +312,7 @@ def parse_config(raw, base_dir='.') -> Config:
             if sk not in servers:
                 raise ConfigError("%s.servers: %r is not one of the configured servers" % (where, sk))
         services[k] = Service(key=k, job=s['job'], name=s.get('name'), githash=s.get('githash'),
+                              stage=str(s['stage']) if s.get('stage') is not None else None,
                               servers=list(svc_servers),
                               params=_str_dict(where + '.params', s.get('params')),
                               limits=_limits(where + '.limits', s.get('limits')))

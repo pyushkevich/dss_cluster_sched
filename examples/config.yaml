@@ -89,3 +89,11 @@ services:
     name: HyperASHS-Magdeburg
     job: hyperashs
     params: {atlas: /shared/atlases/magdeburg}
+  # A multi-stage service (one whose service.json lists 'stages') can be split
+  # between jobs: 'stage' limits a service to tickets in that stage. Without
+  # 'stage', the service takes tickets in every stage; the job gets the ticket's
+  # stage as {stage} (empty for single-stage services).
+  # purple-dl:
+  #   name: purple
+  #   stage: dl
+  #   job: purple-dl

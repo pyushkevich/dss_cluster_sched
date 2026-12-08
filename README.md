@@ -54,7 +54,8 @@ key. It has five parts:
 - **services:** what to subscribe to. Each one has a DSS service `name` (all its
   current versions) or a pinned `githash`, the `job` that runs it, and `params`.
   Two services can share a job and differ only in their params, e.g. two
-  HyperASHS atlases.
+  HyperASHS atlases. For a multi-stage service, an optional `stage` limits the
+  entry to tickets in that stage (see [Multi-stage services](#multi-stage-services)).
 - **limits:** `max_jobs` (queued + running) and `max_queued`, set globally and in
   any server, job or service. A ticket is claimed only if every limit that
   applies allows one more job.
@@ -65,13 +66,43 @@ Command templates use `{name}` fields. Values come from the built-in variables
 first, then the job's `defaults`, then the service's `params`, with later values
 overriding earlier ones. The built-ins are `server_url`, `server_key`, `ticket`,
 `service_key`, `service_name`, `service_githash`, `job_key`, `provider`,
-`provider_code`, `session_file`, `instance` and `user`. Defaults and params can
+`provider_code`, `session_file`, `instance`, `user` and `stage`. Defaults and params can
 refer to other variables, e.g. `workdir: /scratch/{user}/{ticket}`. Every
 variable is also exported to the job as `DSS_<NAME>`.
 
 ```bash
 dss-cluster-sched validate config.yaml
 ```
+
+## Multi-stage services
+
+A DSS service can split its processing into stages handled by different providers,
+for example a GPU stage followed by a CPU stage (it lists `stages` in its
+`service.json`; this needs itksnap-dss-server 0.4.0 or later). Give each stage its own
+service entry with its own job:
+
+```yaml
+services:
+  purple-dl:
+    name: purple
+    stage: dl          # only tickets in the 'dl' stage
+    job: purple-dl     # e.g. a GPU job
+  purple-surface:
+    name: purple
+    stage: surface
+    job: purple-surface
+```
+
+A job finishes its stage by uploading its results and calling
+`client.dssp_complete_stage(ticket)`. The server then returns the ticket to the
+queue in the next stage, where the next entry picks it up. The job for the next
+stage reads the earlier results with `client.dssp_download_stage_results(ticket, stage, dir)`.
+After `dssp_complete_stage`, the job no longer has access to the ticket, and it should
+exit with code 0.
+
+An entry without `stage` takes tickets in every stage, and its job gets the
+ticket's stage in `{stage}` (`DSS_STAGE`), which is empty for single-stage services.
+A `stage` that the service doesn't declare is ignored with a warning.
 
 ## Log in
 
